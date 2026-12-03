@@ -43,6 +43,7 @@ import {
   maximumGitCloneCredentialTtlSeconds,
 } from "../application/git-history-access.js";
 import {StagedUploadService} from "../application/staged-upload.js";
+import {signedUploadUrl} from "../application/upload-url-grant.js";
 import {
   accessSettings,
   agentDispatchStates,
@@ -383,6 +384,8 @@ export interface ArtifactMcpServerDependencies {
   readonly linkedArtifacts?: boolean;
   readonly mode: "local" | "remote";
   readonly requestId: string;
+  /** Signs upload URLs so a client can PUT bytes without the MCP bearer. */
+  readonly uploadUrlSigningKey?: Redacted.Redacted<Uint8Array>;
 }
 
 function runMcpApplicationEffect<A, E>(
@@ -1204,10 +1207,16 @@ export function createArtifactMcpServer(
         }).strict(),
         expiresAt: z.string(),
         files: z.array(z.object({
-          authorization: z.object({
-            credential: z.literal("reuse_the_mcp_bearer_credential"),
-            scheme: z.literal("Bearer"),
-          }).strict(),
+          authorization: z.union([
+            z.object({
+              credential: z.literal("reuse_the_mcp_bearer_credential"),
+              scheme: z.literal("Bearer"),
+            }).strict(),
+            z.object({
+              credential: z.literal("none_signed_url"),
+              scheme: z.literal("None"),
+            }).strict(),
+          ]),
           method: z.literal("PUT"),
           path: z.string(),
           size: z.number().int().nonnegative(),
@@ -1232,7 +1241,7 @@ export function createArtifactMcpServer(
           })
         ),
       );
-      return uploadPlan(applicationUrl, upload);
+      return uploadPlan(applicationUrl, upload, dependencies.uploadUrlSigningKey);
     }),
   );
 
@@ -2324,7 +2333,7 @@ function agentInstructions(mode: "local" | "remote"): string {
     "Artifact Server stores actual files as immutable versions. It does not accept inline HTML, CSS, JavaScript, base64, or invented file contents through MCP.",
     "Start with artifact_capabilities when you do not know this installation's limits.",
     "Artifacts belong to projects. Omit projectId only when the installation has one active project; otherwise call project_list and choose explicitly.",
-    "For publishing, inspect the selected file or finished directory on the client, compute each relative path, byte length, media type, and SHA-256 fingerprint, call artifact_create_upload, PUT the exact bytes to every returned uploadUrl using the same bearer credential, then call artifact_commit_upload.",
+    "For publishing, inspect the selected file or finished directory on the client, compute each relative path, byte length, media type, and SHA-256 fingerprint, call artifact_create_upload, PUT the exact bytes to every returned uploadUrl as its authorization field says (a signed URL needs no credential), then call artifact_commit_upload.",
     "After publishing, always give the user links.review first so they can see the exact version full screen and comment. Mention links.version second when the raw artifact is useful. Do not put content bootstrap URLs or credentials in chat.",
     "When publishing a new version, first call artifact_get and pass its current version ID as expectedCurrentVersionId. On conflict, inspect the new current version before retrying.",
     "Use a stable application idempotency key when retrying the same mutation. Use a new key only for an intentional new operation.",
@@ -2386,6 +2395,7 @@ function capabilities(
 function uploadPlan(
   applicationUrl: URL,
   upload: StagedUpload,
+  signingKey: Redacted.Redacted<Uint8Array> | undefined,
 ) {
   return {
     commit: {
@@ -2393,19 +2403,41 @@ function uploadPlan(
       uploadId: upload.id,
     },
     expiresAt: upload.expiresAt,
-    files: upload.files.map((file) => ({
-      authorization: {
-        credential: "reuse_the_mcp_bearer_credential" as const,
-        scheme: "Bearer" as const,
-      },
-      method: "PUT" as const,
-      path: file.entry.path,
-      size: file.entry.size,
-      uploadUrl: new URL(
+    files: upload.files.map((file) => {
+      const uploadUrl = new URL(
         `/api/v1/uploads/${upload.id}/files/${file.storageToken}?projectId=${encodeURIComponent(upload.projectId)}`,
         applicationUrl,
-      ).toString(),
-    })),
+      );
+      const shared = {
+        method: "PUT" as const,
+        path: file.entry.path,
+        size: file.entry.size,
+      };
+      if (signingKey === undefined) {
+        return {
+          ...shared,
+          authorization: {
+            credential: "reuse_the_mcp_bearer_credential" as const,
+            scheme: "Bearer" as const,
+          },
+          uploadUrl: uploadUrl.toString(),
+        };
+      }
+      return {
+        ...shared,
+        authorization: {
+          credential: "none_signed_url" as const,
+          scheme: "None" as const,
+        },
+        uploadUrl: signedUploadUrl(uploadUrl, signingKey, {
+          expiresAt: upload.expiresAt,
+          principalId: upload.principalId,
+          projectId: upload.projectId,
+          storageToken: file.storageToken,
+          uploadId: upload.id,
+        }).toString(),
+      };
+    }),
     manifestDigest: upload.manifest.digest,
     projectId: upload.projectId,
     uploadId: upload.id,

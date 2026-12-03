@@ -64,6 +64,7 @@ export interface McpHttpAdapterDependencies {
   readonly linkedArtifacts?: boolean;
   readonly mode: ArtifactMcpServerDependencies["mode"];
   readonly oauthResource: string | null;
+  readonly uploadUrlSigningKey?: ArtifactMcpServerDependencies["uploadUrlSigningKey"];
 }
 
 /** Stateless MCP HTTP adapter mounted by every Artifact Server deployment. */
@@ -81,7 +82,7 @@ export function createMcpHttpAdapter(
       const principal = principalSchema.parse(
         context.authInfo?.extra?.["artifactServerPrincipal"],
       );
-      const serverDependencies: ArtifactMcpServerDependencies = {
+      let serverDependencies: ArtifactMcpServerDependencies = {
         applicationOrigin: dependencies.applicationOrigin
           ?? requestOrigin(context.requestInfo),
         applicationRuntime: dependencies.applicationRuntime,
@@ -91,6 +92,12 @@ export function createMcpHttpAdapter(
         mode: dependencies.mode,
         requestId: requestIdFrom(context.requestInfo),
       };
+      if (dependencies.uploadUrlSigningKey !== undefined) {
+        serverDependencies = {
+          ...serverDependencies,
+          uploadUrlSigningKey: dependencies.uploadUrlSigningKey,
+        };
+      }
       return createArtifactMcpServer(
         serverDependencies,
         {principal},
