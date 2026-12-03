@@ -63,6 +63,7 @@ import {
 } from "../git-history/git-history-mirror.js";
 import {CloudflareArtifactsGitHistoryProvider} from
   "../git-history/cloudflare-artifacts-git-history-provider.js";
+import {deriveUploadUrlSigningKey} from "../application/upload-url-grant.js";
 
 /** Configuration for one stateless Artifact Server process. */
 export interface ExternalStorageRuntimeConfig {
@@ -235,6 +236,7 @@ export async function createExternalStorageRuntime(
         fixedGitHistoryCapabilityReader(gitHistory.capability),
       readiness: () => externalStorageReadiness(database, connectedObjectStorage),
       trustedApplicationOrigin: config.applicationOrigin ?? null,
+      uploadUrlSigningKey: deriveUploadUrlSigningKey(config.apiToken),
       webAssets: createNodeWebAssetStore(),
     };
     let appDependencies: HttpAppDependencies = appDependenciesWithoutOAuth;

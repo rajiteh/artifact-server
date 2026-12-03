@@ -2093,6 +2093,20 @@ requirements:
         run: project/evidence/local-foundation.json
         recorded_at: "2026-08-25T18:29:58.000Z"
 
+  - id: MCP-021
+    kind: security
+    behavior: The MCP upload plan returns signed per-file upload URLs, so a client can send file bytes without the MCP bearer credential, while commit stays authenticated.
+    owner: mcp
+    source: {file: decisions/0030-signed-mcp-upload-urls.md, anchor: decision}
+    acceptance:
+      behavior: {id: MCP-021-B, description: "Create an upload over MCP, send each file with an unauthenticated PUT to its signed URL, and commit the upload over MCP."}
+      failure: {id: MCP-021-F, description: "A tampered signature, a signature moved to another file, and a changed principal are rejected with 401, and an unsigned URL still requires a credential."}
+    deployments: *all
+    status: implementing
+    proof_gap: Local tests prove the signed path and its hostile cases. External-storage runtime evidence and an expiry test with a controlled clock are not recorded.
+    depends_on: [MCP-007, PUB-001]
+    evidence: []
+
   - id: SKL-001
     kind: behavior
     behavior: Artifact Server ships one portable artifact-server skill that routes routine artifact work and explicit server-operation work to separate internal references.

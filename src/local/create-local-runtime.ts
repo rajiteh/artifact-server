@@ -77,6 +77,7 @@ import {
 } from "../git-history/git-history-mirror.js";
 import {CloudflareArtifactsGitHistoryProvider} from
   "../git-history/cloudflare-artifacts-git-history-provider.js";
+import {deriveUploadUrlSigningKey} from "../application/upload-url-grant.js";
 
 export interface LocalRuntimeConfig {
   readonly apiToken: string;
@@ -297,6 +298,7 @@ export async function createLocalRuntime(
         fixedGitHistoryCapabilityReader(gitHistory.capability),
       linkedArtifacts: linkedFilesEnabled,
       trustedApplicationOrigin: config.applicationOrigin ?? null,
+      uploadUrlSigningKey: deriveUploadUrlSigningKey(apiToken),
       webAssets: createNodeWebAssetStore(config.webAssetsRoot),
     };
     if (config.developmentProxyCredential !== undefined) {
