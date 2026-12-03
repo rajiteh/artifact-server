@@ -17,6 +17,10 @@ import {
   runApplicationEffect,
 } from "../application/application-runtime.js";
 import { StagedUploadService } from "../application/staged-upload.js";
+import {
+  uploadUrlGrantParameters,
+  verifyUploadUrlGrant,
+} from "../application/upload-url-grant.js";
 import { AuthenticationService } from "../application/authentication.js";
 import {
   digestIdentitySecret,
@@ -490,6 +494,8 @@ export interface HttpAppDependencies {
   readonly readiness?: ReadinessProbe;
   readonly runtimeLifecycle?: RuntimeLifecycle;
   readonly trustedApplicationOrigin: string | null;
+  /** Key that signs MCP upload URLs; MCP plans ask for the bearer when absent. */
+  readonly uploadUrlSigningKey?: Redacted.Redacted<Uint8Array>;
   readonly webAssets?: WebAssetStore;
 }
 
@@ -547,7 +553,7 @@ export function createHttpApp(
   const gitHistory = dependencies.gitHistory ?? fixedGitHistoryCapabilityReader(
     disabledGitHistoryCapability(),
   );
-  const mcp = createMcpHttpAdapter({
+  let mcpDependencies: Parameters<typeof createMcpHttpAdapter>[0] = {
     allowedHostnames: mcpAllowedHostnames,
     allowedOriginHostnames: mcpAllowedHostnames,
     applicationOrigin: dependencies.trustedApplicationOrigin,
@@ -557,7 +563,14 @@ export function createHttpApp(
     linkedArtifacts: dependencies.linkedArtifacts === true,
     mode: dependencies.trustedApplicationOrigin === null ? "local" : "remote",
     oauthResource: dependencies.mcpOAuthResource?.resource ?? null,
-  });
+  };
+  if (dependencies.uploadUrlSigningKey !== undefined) {
+    mcpDependencies = {
+      ...mcpDependencies,
+      uploadUrlSigningKey: dependencies.uploadUrlSigningKey,
+    };
+  }
+  const mcp = createMcpHttpAdapter(mcpDependencies);
   const boundedJsonBody = bodyLimit({
     maxSize: maximumJsonRequestBytes,
     onError: (context) =>
@@ -796,6 +809,45 @@ export function createHttpApp(
       });
     },
   );
+
+  // A signed upload URL carries its own grant, so it is handled before the
+  // credential middleware. Unsigned requests fall through to that middleware.
+  app.put("/api/v1/uploads/:uploadId/files/:storageToken", async (context, next) => {
+    const signature = context.req.query(uploadUrlGrantParameters.signature);
+    if (signature === undefined) return next();
+    const grant = signedUploadGrant(context);
+    const key = dependencies.uploadUrlSigningKey;
+    if (
+      key === undefined
+      || grant === null
+      || !verifyUploadUrlGrant(key, grant, signature)
+    ) {
+      throw new AuthenticationRequired({
+        message: "The signed upload URL is not valid.",
+      });
+    }
+    const upload = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      StagedUploadService.use((stagedUploads) =>
+        stagedUploads.uploadGrantedFile({
+          body: context.req.raw.body ?? emptyByteStream(),
+          ...grant,
+        })
+      ),
+    );
+    const file = upload.files.find(
+      (candidate) => candidate.storageToken === grant.storageToken,
+    );
+    if (file === undefined) {
+      throw new Error("A staged file disappeared after it was marked as uploaded.");
+    }
+    return context.json({
+      path: file.entry.path,
+      status: "verified" as const,
+      uploadId: upload.id,
+    });
+  });
 
   app.use("/api/*", async (context, next) => {
     const authorization = context.req.header("authorization");
@@ -2714,6 +2766,25 @@ function requireLocalOwnerExchangeBoundary(
 
 function isUnsafeMethod(method: string): boolean {
   return method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+}
+
+const signedUploadGrantSchema = z.object({
+  expiresAt: z.string().min(1).max(64),
+  principalId: z.string().min(1).max(200),
+  projectId: projectIdSchema,
+  storageToken: z.string().min(1).max(200),
+  uploadId: z.string().min(1).max(200),
+});
+
+function signedUploadGrant(context: Context<HttpEnvironment>) {
+  const parsed = signedUploadGrantSchema.safeParse({
+    expiresAt: context.req.query(uploadUrlGrantParameters.expiresAt),
+    principalId: context.req.query(uploadUrlGrantParameters.principalId),
+    projectId: context.req.query(uploadUrlGrantParameters.projectId),
+    storageToken: context.req.param("storageToken"),
+    uploadId: context.req.param("uploadId"),
+  });
+  return parsed.success ? parsed.data : null;
 }
 
 function requestedProjectId(context: Context<HttpEnvironment>): string | null {

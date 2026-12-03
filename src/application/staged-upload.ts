@@ -65,6 +65,15 @@ export interface UploadStagedFileCommand {
   readonly uploadId: string;
 }
 
+/** Input for streaming one file through a verified signed upload URL. */
+export interface UploadGrantedStagedFileCommand {
+  readonly body: ReadableStream<Uint8Array>;
+  readonly principalId: string;
+  readonly projectId: string;
+  readonly storageToken: string;
+  readonly uploadId: string;
+}
+
 /** Publication target selected when committing a staged upload. */
 export type CommitStagedUploadTarget =
   | {
@@ -171,6 +180,9 @@ interface StagedUploadOperations {
   readonly uploadFile: (
     command: UploadStagedFileCommand,
   ) => Effect.Effect<StagedUpload, StagedUploadFailure>;
+  readonly uploadGrantedFile: (
+    command: UploadGrantedStagedFileCommand,
+  ) => Effect.Effect<StagedUpload, StagedUploadFailure>;
 }
 
 /** Owns the principal-bound upload lifecycle before immutable publication. */
@@ -266,10 +278,38 @@ function makeStagedUploadService(
         principal: command.principal,
         projectId: command.projectId ?? null,
       });
+      return yield* storeStagedFile({
+        body: command.body,
+        principalId: command.principal.id,
+        projectId: project.id,
+        storageToken: command.storageToken,
+        uploadId: command.uploadId,
+      });
+    },
+  );
+
+  /**
+   * Store bytes for a write that a verified signed URL grants. The signature
+   * binds the upload, file, project, and creating principal, so the bytes
+   * still land only in that principal's own upload. Commit keeps full
+   * authentication and authorization.
+   */
+  const uploadGrantedFile = Effect.fn("StagedUploadService.uploadGrantedFile")(
+    function*(
+    command: UploadGrantedStagedFileCommand,
+  ): Effect.fn.Return<StagedUpload, StagedUploadFailure> {
+      return yield* storeStagedFile(command);
+    },
+  );
+
+  const storeStagedFile = Effect.fn("StagedUploadService.storeStagedFile")(
+    function*(
+    command: UploadGrantedStagedFileCommand,
+  ): Effect.fn.Return<StagedUpload, StagedUploadFailure> {
       const upload = yield* requiredUpload(
-        project.id,
+        command.projectId,
         command.uploadId,
-        command.principal.id,
+        command.principalId,
       );
       const uploadStartedAt = yield* dependencies.clock.now;
       yield* ensureUploadAcceptsFiles(upload, uploadStartedAt);
@@ -295,9 +335,9 @@ function makeStagedUploadService(
         : error)));
       const uploadedAt = DateTime.formatIso(yield* dependencies.clock.now);
       return yield* dependencies.uploads.markStagedFileUploaded(
-        project.id,
+        command.projectId,
         upload.id,
-        command.principal.id,
+        command.principalId,
         file.storageToken,
         uploadedAt,
       );
@@ -419,7 +459,12 @@ function makeStagedUploadService(
     },
   );
 
-  return StagedUploadService.of({commitUpload, createUpload, uploadFile});
+  return StagedUploadService.of({
+    commitUpload,
+    createUpload,
+    uploadFile,
+    uploadGrantedFile,
+  });
 }
 
 function abortSignalUntil(expiresAt: string, now: DateTime.Utc): AbortSignal {
