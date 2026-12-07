@@ -196,6 +196,12 @@ export interface InstallationAccessDependencies {
    * another process may authenticate here for at most the TTL.
    */
   readonly authenticationCache?: AuthenticationCachePolicy | null;
+  /**
+   * Admit a verified provider identity as a member on its first login, once
+   * the installation has members. The identity provider then decides who can
+   * sign in. A deactivated member stays refused.
+   */
+  readonly automaticMemberAdmission?: boolean;
   readonly bootstrapAdministratorEmail: string;
   readonly clock: {readonly now: () => Date};
   readonly ids: IdentityIdProvider;
@@ -515,22 +521,24 @@ function makeInstallationAccessService(
       const bootstrapAdministratorEmail = yield* normalizeEmail(
         dependencies.bootstrapAdministratorEmail,
       );
-      if (
-        hasMembers ||
+      if (!hasMembers && email === bootstrapAdministratorEmail) {
+        member = yield* dependencies.repository.admitMember({
+          createdAt: dependencies.clock.now().toISOString(),
+          displayName: identity.displayName,
+          email,
+          id: dependencies.ids.memberId(),
+          installationId: dependencies.installationId,
+          role: membershipRoles.administrator,
+        });
+      } else if (
+        dependencies.automaticMemberAdmission === true &&
+        hasMembers &&
         email !== bootstrapAdministratorEmail
       ) {
-        return yield* Effect.fail(new IdentityAdmissionDenied({
-          message: "This person has not been admitted to the Artifact Server.",
-        }));
+        member = yield* admitAutomatically(identity, email);
+      } else {
+        return yield* admissionDenied();
       }
-      member = yield* dependencies.repository.admitMember({
-        createdAt: dependencies.clock.now().toISOString(),
-        displayName: identity.displayName,
-        email,
-        id: dependencies.ids.memberId(),
-        installationId: dependencies.installationId,
-        role: membershipRoles.administrator,
-      });
     }
     yield* dependencies.repository.bindExternalIdentity({
       boundAt: dependencies.clock.now().toISOString(),
@@ -540,6 +548,31 @@ function makeInstallationAccessService(
       subject: identity.subject,
     });
     return member;
+  });
+
+  const admitAutomatically = Effect.fn(
+    "InstallationAccessService.admitAutomatically",
+  )(function*(identity: ExternalIdentity, email: string) {
+    return yield* dependencies.repository.admitMember({
+      createdAt: dependencies.clock.now().toISOString(),
+      displayName: identity.displayName,
+      email,
+      id: dependencies.ids.memberId(),
+      installationId: dependencies.installationId,
+      role: membershipRoles.member,
+    }).pipe(
+      // Emails are unique across every member status. A conflict is either a
+      // concurrent first login, which now finds the active member, or a
+      // deactivated member, who stays refused.
+      Effect.catchTag("IdentityConflict", () =>
+        dependencies.repository.findActiveMemberByEmail(
+          dependencies.installationId,
+          email,
+        ).pipe(Effect.flatMap((existing) =>
+          existing === null ? admissionDenied() : Effect.succeed(existing)
+        ))
+      ),
+    );
   });
 
   const authenticateExternalIdentity = Effect.fn(
@@ -922,6 +955,12 @@ function requireAdministrator(
     : Effect.fail(new AuthorizationDenied({
       message: "An Artifact Server administrator is required.",
     }));
+}
+
+function admissionDenied(): Effect.Effect<never, IdentityAdmissionDenied> {
+  return Effect.fail(new IdentityAdmissionDenied({
+    message: "This person has not been admitted to the Artifact Server.",
+  }));
 }
 
 function invalidApiKey(): Effect.Effect<never, AuthenticationRequired> {

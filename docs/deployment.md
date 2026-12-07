@@ -27,6 +27,20 @@ Each remote deployment needs these boundaries:
 
 The application origin serves Artifact Server, its API, and its MCP endpoint. The content domain serves untrusted artifact files.
 
+### Admit team members
+
+The bootstrap administrator is admitted on the first login. An administrator
+admits each other person by email under **Settings > Members** or with
+`POST /api/v1/members`.
+
+To let the identity provider decide who can sign in, set
+`ARTIFACT_SERVER_AUTO_ADMIT_MEMBERS=true`. After the bootstrap administrator
+has signed in, each verified identity without a member becomes a `member` on
+its first login. Limit sign-in at the provider, for example through app
+assignment. A deactivated member stays refused. Removing a person at the
+provider does not deactivate the member or revoke sessions and API keys, so
+deactivate the member here too.
+
 ## Select storage
 
 Compact Compose uses one SQLite database and one file volume. Run only one application process with this data layer.
