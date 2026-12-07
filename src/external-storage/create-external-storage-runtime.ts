@@ -69,6 +69,8 @@ export interface ExternalStorageRuntimeConfig {
   readonly apiToken: Redacted.Redacted;
   readonly apiOAuthResource?: ApiOAuthResourceConfiguration;
   readonly applicationOrigin?: string;
+  /** Admit verified provider identities as members on first login. */
+  readonly automaticMemberAdmission?: boolean;
   readonly bootstrapAdministratorEmail: string;
   readonly browserAccess: Extract<BrowserAccess, {readonly mode: "private_team"}>;
   readonly clock?: Clock;
@@ -160,6 +162,7 @@ export async function createExternalStorageRuntime(
     const {blobs, staging} = connectedObjectStorage;
     const applicationAdapters: Parameters<typeof createApplicationLayer>[0] = {
       apiToken: null,
+      automaticMemberAdmission: config.automaticMemberAdmission ?? false,
       blobs,
       bootstrapAdministratorEmail: config.bootstrapAdministratorEmail,
       clock: runtimeClock,
