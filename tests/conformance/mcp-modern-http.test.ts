@@ -48,8 +48,8 @@ const toolCallResultSchema = z.object({
 });
 const uploadPlanSchema = z.object({
   authorization: z.object({
-    credential: z.literal("reuse_the_mcp_bearer_credential"),
-    scheme: z.literal("Bearer"),
+    credential: z.literal("none_signed_url"),
+    scheme: z.literal("None"),
   }),
   method: z.literal("PUT"),
   path: z.string(),
@@ -405,7 +405,6 @@ describe("modern MCP HTTP", () => {
 
     const uploaded = await fetch(filePlan.uploadUrl, {
       body: bytes,
-      headers: {Authorization: `Bearer ${installation.apiToken}`},
       method: filePlan.method,
     });
     expect(uploaded.status).toBe(200);
@@ -555,7 +554,6 @@ describe("modern MCP HTTP", () => {
     );
     await uploadMcpFiles(
       updatedUpload,
-      installation.apiToken,
       new Map([
         ["assets/data.bin", assetBytes],
         ["index.html", indexBytes],
@@ -712,6 +710,80 @@ describe("modern MCP HTTP", () => {
     });
     expect(missingArtifact.isError).toBe(true);
     expect(missingArtifact.content[0]?.text).toContain("ARTIFACT_NOT_FOUND");
+  });
+
+  test("MCP-021-B MCP-021-F: signed upload URLs accept bytes without the MCP bearer", async () => {
+    expect.hasAssertions();
+    const encoder = new TextEncoder();
+    const files = new Map([
+      ["index.html", encoder.encode("<h1>Signed upload proof</h1>\n")],
+      ["notes.txt", encoder.encode("second file\n")],
+    ]);
+    const declaredFiles = [...files].map(([filePath, bytes]) =>
+      declaredMcpFile(filePath, "text/plain", bytes));
+    const uploadResult = await callTool(server, installation.apiToken, {
+      arguments: {entryPath: "index.html", files: declaredFiles},
+      name: "artifact_create_upload",
+    });
+    const upload = createUploadResultSchema.parse(uploadResult.structuredContent);
+    const indexPlan = upload.files.find((plan) => plan.path === "index.html");
+    const notesPlan = upload.files.find((plan) => plan.path === "notes.txt");
+    if (indexPlan === undefined || notesPlan === undefined) {
+      throw new Error("The MCP upload plan is missing a declared file.");
+    }
+    const indexBytes = files.get("index.html");
+    const notesBytes = files.get("notes.txt");
+    if (indexBytes === undefined || notesBytes === undefined) {
+      throw new Error("The test fixture is missing a file.");
+    }
+
+    const tampered = new URL(indexPlan.uploadUrl);
+    const signature = tampered.searchParams.get("signature") ?? "";
+    tampered.searchParams.set(
+      "signature",
+      `${signature.slice(0, -2)}${signature.endsWith("AA") ? "BB" : "AA"}`,
+    );
+    expect((await fetch(tampered, {body: indexBytes, method: "PUT"})).status)
+      .toBe(401);
+
+    const moved = new URL(notesPlan.uploadUrl);
+    moved.searchParams.set(
+      "signature",
+      new URL(indexPlan.uploadUrl).searchParams.get("signature") ?? "",
+    );
+    expect((await fetch(moved, {body: notesBytes, method: "PUT"})).status)
+      .toBe(401);
+
+    const otherPrincipal = new URL(indexPlan.uploadUrl);
+    otherPrincipal.searchParams.set("principalId", "member_other");
+    expect((await fetch(otherPrincipal, {body: indexBytes, method: "PUT"})).status)
+      .toBe(401);
+
+    const unsigned = new URL(indexPlan.uploadUrl);
+    for (const name of ["signature", "principalId", "expiresAt"]) {
+      unsigned.searchParams.delete(name);
+    }
+    expect((await fetch(unsigned, {body: indexBytes, method: "PUT"})).status)
+      .toBe(401);
+
+    await uploadMcpFiles(upload, files);
+    const commitResult = await callTool(server, installation.apiToken, {
+      arguments: {
+        idempotencyKey: "mcp-signed-upload-proof-001",
+        target: {
+          accessSetting: "account_required",
+          kind: "new_artifact",
+          name: "Signed upload proof",
+        },
+        uploadId: upload.uploadId,
+      },
+      name: "artifact_commit_upload",
+    });
+    expect(commitResult.isError).not.toBe(true);
+    const committed = publicationCommitResultSchema.parse(
+      commitResult.structuredContent,
+    );
+    expect(committed.replayed).toBe(false);
   });
 
   test("MCP manages projects and refuses ambiguous artifact scope", async () => {
@@ -1062,7 +1134,6 @@ function declaredMcpFile(
 
 async function uploadMcpFiles(
   upload: z.infer<typeof createUploadResultSchema>,
-  token: string,
   files: ReadonlyMap<string, Uint8Array>,
 ): Promise<void> {
   await Promise.all(upload.files.map(async (plan) => {
@@ -1072,7 +1143,6 @@ async function uploadMcpFiles(
     }
     const response = await fetch(plan.uploadUrl, {
       body: Buffer.from(bytes),
-      headers: {Authorization: `Bearer ${token}`},
       method: plan.method,
     });
     if (response.status !== 200) {
