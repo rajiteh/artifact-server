@@ -48,6 +48,7 @@ import {
   type LocalServerConfig,
 } from "../local/start-local-server.js";
 import {PostgresDatabase} from "../storage/postgres-database.js";
+import {loadAutomaticMemberAdmission} from "./admission-configuration.js";
 import {runCliEffect} from "./run-cli-effect.js";
 import {waitForProcessSignal} from "./wait-for-process-signal.js";
 import {
@@ -324,6 +325,7 @@ function configureExternalStorageStart(
       let serverConfig: ExternalStorageServerConfig = {
         apiToken: parsed.apiToken,
         applicationOrigin: parsed.applicationOrigin,
+        automaticMemberAdmission: loadAutomaticMemberAdmission(process.env),
         bootstrapAdministratorEmail: parsed.bootstrapAdministratorEmail,
         browserAccess,
         completedRequestLogSampleRate: parsed.completedRequestLogSampleRate,
@@ -396,6 +398,7 @@ async function startCompactServer(
   let serverConfig: LocalServerConfig = {
     apiToken: Redacted.value(configuration.apiToken),
     applicationOrigin: configuration.applicationOrigin,
+    automaticMemberAdmission: loadAutomaticMemberAdmission(process.env),
     bootstrapAdministratorEmail: configuration.bootstrapAdministratorEmail,
     browserAccess,
     completedRequestLogSampleRate: configuration.completedRequestLogSampleRate,

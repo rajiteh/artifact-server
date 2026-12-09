@@ -1585,6 +1585,20 @@ requirements:
         run: project/evidence/local-foundation.json
         recorded_at: "2026-08-18T15:31:35.706Z"
 
+  - id: AUTH-900
+    kind: constraint
+    behavior: An installation may admit each verified provider identity as a member on its first login once the bootstrap administrator exists, so the identity provider decides who can sign in; deactivated members stay refused.
+    owner: authorization
+    source: {file: decisions/0900-automatic-member-admission.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-900-B, description: "With ARTIFACT_SERVER_AUTO_ADMIT_MEMBERS=true, a verified OIDC identity with no member signs in after the bootstrap administrator, becomes a member, and a second login reuses its binding."}
+      failure: {id: AUTH-900-F, description: "Before the bootstrap administrator exists, an unverified email, a deactivated member, and a deactivated member under a new subject are each refused without new members or sessions; a value other than true or false fails startup."}
+    deployments: [local, single_server, kubernetes, aws, gcp]
+    status: implementing
+    proof_gap: Local conformance tests drive a stub OIDC issuer on the compact runtime. External-storage runtime and deployment-specific evidence are not recorded.
+    depends_on: [AUTH-019, AUTH-027]
+    evidence: []
+
   - id: AUTH-020
     kind: security
     behavior: The OIDC callback fails closed on every token-validation defect.

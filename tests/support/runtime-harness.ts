@@ -83,6 +83,7 @@ export async function startTestServer(
   installation: TestInstallation,
   options: {
     readonly applicationOrigin?: string;
+    readonly automaticMemberAdmission?: boolean;
     readonly bootstrapAdministratorEmail?: string;
     readonly browserAccess?: BrowserAccess;
     readonly contentDomain?: string;
@@ -124,6 +125,12 @@ export async function startTestServer(
   let config: LocalServerConfig = baseConfig;
   if (options.applicationOrigin !== undefined) {
     config = {...config, applicationOrigin: options.applicationOrigin};
+  }
+  if (options.automaticMemberAdmission !== undefined) {
+    config = {
+      ...config,
+      automaticMemberAdmission: options.automaticMemberAdmission,
+    };
   }
   if (options.clock !== undefined) {
     config = {...config, clock: options.clock};
