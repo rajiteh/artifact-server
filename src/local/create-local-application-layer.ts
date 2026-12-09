@@ -148,6 +148,8 @@ import type {
 /** Concrete Node adapters reused by the Effect application layer. */
 export interface ApplicationAdapters {
   readonly apiToken: Redacted.Redacted | null;
+  /** Admit verified provider identities as members on first login. */
+  readonly automaticMemberAdmission?: boolean;
   readonly blobs: BlobStore;
   readonly bootstrapAdministratorEmail: string;
   readonly clock: Clock;
@@ -781,6 +783,7 @@ export function createApplicationLayer(
   };
   const identityRepository = adapters.identityRepository;
   const identityLayer = InstallationAccessService.layer({
+    automaticMemberAdmission: adapters.automaticMemberAdmission ?? false,
     bootstrapAdministratorEmail: adapters.bootstrapAdministratorEmail,
     clock: adapters.clock,
     ids: {
